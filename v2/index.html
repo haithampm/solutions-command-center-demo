@@ -1283,6 +1283,8 @@ li.is-off { opacity: .6; }
 .pl-table td, .pl-table th { text-align: center; } .pl-table td:first-child, .pl-table th:first-child { text-align: start; }
 .pl-changed { background: color-mix(in srgb, #e0a43a 18%, transparent); } .pl-full { color: #e05a5a; font-weight: 600; }
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.lnk-box { margin-top: 14px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; }
+.lnk-out { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; } .lnk-out input { flex: 1 1 260px; min-width: 0; font-size: 12px; }
 
 .demo-note{background:var(--saffron-2);color:var(--text);border-radius:var(--r-s);padding:8px 12px;font-size:13px;margin-top:14px}
 .demo-tag{font-size:12px;padding:2px 10px;border-radius:99px;background:var(--saffron-2);color:var(--saffron);white-space:nowrap}
@@ -1982,6 +1984,10 @@ const st = {
     if (h.get("ws")) { st.ws = h.get("ws"); localStorage.setItem("sanad.ws", st.ws); }
     if (h.get("new")) sessionStorage.setItem("sanad.newCompany", "1");
     history.replaceState(null, "", location.pathname + "#home");
+  } else if (h.get("t")) {                                     // a one-time member link from the company owner
+    st.token = h.get("t"); localStorage.setItem("sanad.token", st.token);
+    if (h.get("ws")) { st.ws = h.get("ws"); localStorage.setItem("sanad.ws", st.ws); }
+    history.replaceState(null, "", location.pathname + "#home");
   } else if (h.get("sso_error")) { sessionStorage.setItem("sanad.ssoError", h.get("sso_error")); history.replaceState(null, "", location.pathname); }
 })();
 const PHASES = ["contract", "planning", "execution", "closing", "closed"];
@@ -2150,6 +2156,7 @@ async function boot() {
   try { const p = await api("GET", "/v1/permissions"); window.applyAccess && applyAccess(p.mine); } catch { window.applyAccess && applyAccess(null); }
   try { const su = await api("GET", "/v1/setup"); window.applySetup && applySetup(su.setup); } catch { }
   window.applyFeatures && applyFeatures(st.me && st.me.features || null);     // the plan bound wins over role and setup
+  applyLang();                                    // again: modules loaded after app.js add their own labels
   refreshApprovalCount();
   const [v, id] = (location.hash.slice(1) || "home").split("/");
   if (v === "project" && id) { st.project = +id; go("project", true); } else go(VIEWS[v] ? v : "home");
@@ -2282,7 +2289,7 @@ function tileKpis(id, D) {
     team: [k(o.team.people, "people"), k((o.team.avg_load ?? 0) + "%", "avgLoad"), k(o.team.over, "over")],
     approvals: [k(D.appr, "waiting")],
     workflows: [k(D.wf.reduce((n, w) => n + w.open_items, 0), "open"), k(D.wf.length, "count")],
-    reports: [s.paid_pct != null ? k(s.paid_pct + "%", "paid") : null, k(s.open_risks, "risks"), k(s.open_issues, "issues"), k(s.pending_changes, "changes")],
+    reports: [s.paid_pct != null ? k(s.paid_pct + "%", "paid") : null, k(s.open_risks, "risks"), k(s.open_issues, "issues"), k(s.pending_changes, "changes")].filter(Boolean),
     today: [k(D.rem, "open")], talk: [],
     tasks: D.tk ? [k(D.tk.kpis.open, "open"), k(D.tk.kpis.overdue, "overdue"), k(D.tk.kpis.blocked, "waitingT"), k(D.tk.kpis.unassigned, "noOwner")] : [],
     tickets: D.tix ? [k(D.tix.kpis.open, "open"), k(D.tix.kpis.breached, "pastSla"), k(D.tix.kpis.critical, "critical")] : [],
@@ -2327,7 +2334,7 @@ VIEWS.home = guard(async page => {
     grid.classList.toggle("editing", editing);
     grid.replaceChildren(...tiles.filter(x => (editing || !x.hidden) && (!window.canSee || canSee(x.id))).map(x => {
       const i = tiles.indexOf(x);
-      const K = tileKpis(x.id, D), wide = x.size === "w", head = K[0], title = x.label || tt("m", x.id);
+      const K = (tileKpis(x.id, D) || []).filter(Boolean), wide = x.size === "w", head = K[0], title = x.label || tt("m", x.id);
       const flipBtn = (back) => el("button", {type: "button", class: "flip-btn", title: back ? t("front") : t("details"), "aria-label": back ? t("front") : t("details"),
         on: {click: e => { e.stopPropagation(); tile.classList.toggle("flipped"); }}}, back ? "↺" : "ⓘ");
       const front = el("div", {class: "face front"},
@@ -2381,7 +2388,7 @@ VIEWS.home = guard(async page => {
   const hint = el("p", {class: "small muted hide", style: "margin:0 0 12px"}, t("dragHint"));
   page.append(el("div", {class: "home-head"}, el("div", {}, el("h2", {}, L().welcome(name || (st.lang === "ar" ? "بك" : "back"))), el("p", {}, t("homeSub"))),
     reset, custom), hint,
-    D.setup && !D.setup.configured ? el("div", {class: "setup-banner"}, el("div", {}, el("b", {}, t("setupBanner")), el("div", {class: "small"}, t("setupBannerSub"))),
+    D.setup && !D.setup.configured && (!st.me || !st.me.workspace || st.me.role === "owner") ? el("div", {class: "setup-banner"}, el("div", {}, el("b", {}, t("setupBanner")), el("div", {class: "small"}, t("setupBannerSub"))),
       btn(t("startSetup"), () => go("setup"))) : el("span"), grid);
   draw();
 });
@@ -5773,13 +5780,15 @@ boot();
       company: "اسم الشركة أو الجهة", signupG: "التسجيل بحساب Google", signupM: "التسجيل بحساب Microsoft", back: "رجوع لتسجيل الدخول",
       signupNote: "هتبقى مالك مساحة عمل جديدة لشركتك (تجربة 30 يوم)، وتقدر تدعو فريقك بالإيميل.", members: "الأعضاء والدعوات",
       membersSub: "ادعُ زميل بإيميله؛ أول ما يدخل بحساب Google أو Microsoft بنفس الإيميل بينضم بالدور اللي اخترته.", email: "الإيميل",
-      role: "الدور", invite: "إرسال دعوة", pending: "دعوات معلّقة", revoke: "إلغاء", single: "الدخول بـGoogle/Microsoft والدعوات بالإيميل بيشتغلوا لما المنصة تشتغل بوضع تعدد المستخدمين — الخطوات في docs/SSO.md.",
+      role: "الدور", invite: "إرسال دعوة", linkTitle: "إضافة عضو برابط دخول", linkSub: "من غير إيميل ولا Google: اكتب اسمه ودوره، وابعتله الرابط على واتساب. اللي يفتح الرابط بيدخل بحسابه على طول.",
+      lname: "اسم العضو", linkMake: "اعمل رابط", copy: "نسخ", linkMsg: "رابط دخولك على منصة سند (لا تشاركه مع أحد):", linkOnce: "الرابط بيظهر مرة واحدة بس — انسخه دلوقتي. اللي معاه الرابط يدخل كالعضو ده.", pending: "دعوات معلّقة", revoke: "إلغاء", single: "الدخول بـGoogle/Microsoft والدعوات بالإيميل بيشتغلوا لما المنصة تشتغل بوضع تعدد المستخدمين — الخطوات في docs/SSO.md.",
       welcomeCo: "مساحة شركتك جاهزة — فترة التجربة لحد", r_viewer: "مشاهد", r_member: "عضو", r_pm: "مدير مشروع", r_owner: "مالك"}},
     en: {sso: {or: "or", google: "Sign in with Google", microsoft: "Sign in with Microsoft", signupQ: "New organisation? Register and try it free",
       company: "Company or organisation name", signupG: "Sign up with Google", signupM: "Sign up with Microsoft", back: "Back to sign in",
       signupNote: "You become the owner of a new workspace for your company (30-day trial) and can invite your team by email.", members: "Members & invitations",
       membersSub: "Invite a colleague by email; when they sign in with Google or Microsoft using that email they join with the role you chose.", email: "Email",
-      role: "Role", invite: "Send invitation", pending: "Pending invitations", revoke: "Revoke", single: "Google/Microsoft sign-in and email invitations work when the platform runs in multi-user mode — see docs/SSO.md.",
+      role: "Role", invite: "Send invitation", linkTitle: "Add a member with a sign-in link", linkSub: "No email or Google needed: enter their name and role and send the link on WhatsApp. Opening it signs them in.",
+      lname: "Member name", linkMake: "Create link", copy: "Copy", linkMsg: "Your Sanad sign-in link (do not share it):", linkOnce: "The link is shown once — copy it now. Whoever has it signs in as this member.", pending: "Pending invitations", revoke: "Revoke", single: "Google/Microsoft sign-in and email invitations work when the platform runs in multi-user mode — see docs/SSO.md.",
       welcomeCo: "Your company workspace is ready — trial until", r_viewer: "Viewer", r_member: "Member", r_pm: "Project manager", r_owner: "Owner"}},
   };
   for (const l of ["ar", "en"]) Object.assign(I18N[l], TX[l]);
@@ -5826,6 +5835,22 @@ boot();
           el("div", {class: "grow"}, el("div", {}, m.name), el("div", {class: "sub"}, m.email || m.id)), el("span", {class: "tag"}, S("r_" + m.role))))),
         el("div", {class: "row inv-row"}, email, role, btn(S("invite"), guard(async () => {
           const x = await api("POST", "/v1/workspaces/invites", {email: email.value.trim(), role: role.value}); r.invites = x.invites; draw(); toast("✓"); }))),
+        (() => {                                               // member with a sign-in link (WhatsApp / copy) — no email needed
+          const nm = el("input", {placeholder: S("lname"), "aria-label": S("lname")}), rl = roleSel(), out = el("div");
+          return el("div", {class: "lnk-box"}, el("h4", {}, S("linkTitle")), el("p", {class: "small muted", style: "margin:0 0 6px"}, S("linkSub")),
+            el("div", {class: "row inv-row"}, nm, rl, btn(S("linkMake"), guard(async () => {
+              if (missing(nm)) return;
+              const x = await api("POST", "/v1/workspaces/members/link", {name: nm.value.trim(), role: rl.value});
+              const url = `${location.origin}${location.pathname}#t=${encodeURIComponent(x.token)}&ws=${encodeURIComponent(st.ws || "")}`;
+              const msg = `${S("linkMsg")} ${url}`;
+              r.members = x.members;
+              out.replaceChildren(el("div", {class: "lnk-out"}, el("input", {value: url, readonly: "", dir: "ltr", "aria-label": "link", on: {focus: e => e.target.select()}}),
+                btn(S("copy"), guard(async () => { await navigator.clipboard.writeText(url); toast("✓"); }), "btn quiet sm"),
+                el("a", {class: "btn quiet sm", href: "https://wa.me/?text=" + encodeURIComponent(msg), target: "_blank", rel: "noopener noreferrer"}, "WhatsApp"),
+                el("p", {class: "small muted", style: "margin:4px 0 0;flex-basis:100%"}, S("linkOnce"))));
+              nm.value = "";
+            }))), out);
+        })(),
         r.invites.length ? el("div", {}, el("h4", {}, S("pending")), el("ul", {class: "list"}, r.invites.map(i => el("li", {},
           el("div", {class: "grow"}, el("div", {}, i.email), el("div", {class: "sub"}, S("r_" + i.role) + "  ·  " + fmtDate(i.created_at.slice(0, 10)))),
           btn(S("revoke"), guard(async () => { const x = await api("DELETE", "/v1/workspaces/invites?email=" + encodeURIComponent(i.email)); r.invites = x.invites; draw(); }), "btn quiet sm"))))) : null);
